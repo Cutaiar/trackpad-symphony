@@ -39,6 +39,8 @@ For two or three Macs:
 ./trackpad-symphony conduct --players 2
 ```
 
+If automatic joining cannot find the conductor, allow the app through the Mac firewall or use `join the-conductor-name.local`.
+
 Useful options:
 
 ```sh

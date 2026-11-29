@@ -418,7 +418,53 @@ func bar(_ value: Double, width: Int) -> String {
     return String(repeating: "█", count: filled) + String(repeating: "░", count: width - filled)
 }
 
-func drawScreen(title: String, part: Part?, status: String, progress: Double, clock: Double, notes: String, roster: [RosterEntry]) {
+func timelineRows(part: Part, events: [ScoreEvent], piece: Piece, at t: Double) -> [String] {
+    let cols = 48
+    let rows = part == .percussion ? 4 : 6
+    let window = 6.0
+    let endLimit = max(window, piece.seconds)
+    let start = max(0, min(t - 1, endLimit - window))
+    let end = start + window
+    var grid = Array(repeating: Array(repeating: Character(" "), count: cols), count: rows)
+
+    let allNotes = events.flatMap { $0.midis }
+    let lo = allNotes.min() ?? 0
+    let hi = allNotes.max() ?? 1
+    func lane(for event: ScoreEvent) -> Int {
+        if part == .percussion {
+            switch event.drum ?? .hat {
+            case .crash: return 0
+            case .hat: return 1
+            case .tap: return 2
+            case .kick: return 3
+            }
+        }
+        let note = event.midis.first ?? lo
+        if hi == lo { return rows / 2 }
+        return max(0, min(rows - 1, Int((Double(hi - note) / Double(hi - lo)) * Double(rows - 1))))
+    }
+
+    let secondsPerBeat = 60 / piece.bpm
+    for event in events {
+        let eventStart = event.startBeat * secondsPerBeat
+        let eventEnd = eventStart + event.durationBeats * secondsPerBeat
+        guard eventEnd >= start, eventStart <= end else { continue }
+        let x0 = max(0, min(cols - 1, Int(((eventStart - start) / window) * Double(cols))))
+        let x1 = max(x0, min(cols - 1, Int(((eventEnd - start) / window) * Double(cols))))
+        let lane = lane(for: event)
+        for x in x0...x1 where grid[lane][x] == " " { grid[lane][x] = "─" }
+        grid[lane][x0] = "●"
+    }
+
+    let nowX = max(0, min(cols - 1, Int(((t - start) / window) * Double(cols))))
+    for row in 0..<rows where grid[row][nowX] == " " { grid[row][nowX] = "│" }
+
+    let label: String
+    if part == .percussion { label = "crash top · kick bottom" } else { label = "\(noteName(hi)) top · \(noteName(lo)) bottom" }
+    return ["timeline \(label)"] + grid.map { "  " + String($0) }
+}
+
+func drawScreen(title: String, part: Part?, status: String, progress: Double, clock: Double, notes: String, roster: [RosterEntry], timeline: [String] = []) {
     if plainDisplay { return }
     enterDisplay()
     let line = String(repeating: "─", count: 74)
@@ -440,10 +486,14 @@ func drawScreen(title: String, part: Part?, status: String, progress: Double, cl
             rows.append("    \(p.part.title.padding(toLength: 11, withPad: " ", startingAt: 0)) \(p.name)\(here) — \(check)".padding(toLength: 74, withPad: " ", startingAt: 0))
         }
     }
+    if !timeline.isEmpty {
+        rows.append(line)
+        for row in timeline { rows.append("  \(row)".padding(toLength: 74, withPad: " ", startingAt: 0)) }
+    }
     rows.append(line)
     rows.append("  Ctrl-C stops this Mac.".padding(toLength: 74, withPad: " ", startingAt: 0))
-    while rows.count < 22 { rows.append("".padding(toLength: 74, withPad: " ", startingAt: 0)) }
-    let out = rows.prefix(22).map { "\u{001B}[2K" + $0 }.joined(separator: "\n")
+    while rows.count < 24 { rows.append("".padding(toLength: 74, withPad: " ", startingAt: 0)) }
+    let out = rows.prefix(24).map { "\u{001B}[2K" + $0 }.joined(separator: "\n")
     print("\u{001B}[H" + out, terminator: "")
     fflush(stdout)
 }
@@ -798,7 +848,7 @@ func render(part: Part, piece: Piece, startClock: Double, secondsLimit: Double?,
     while monotonic() < startClock && !stopRequested {
         let remaining = startClock - monotonic()
         if !plainDisplay || Int(remaining * 2) != Int((remaining + 0.1) * 2) {
-            drawScreen(title: piece.title, part: part, status: "starting in \(String(format: "%.1f", max(0, remaining)))s", progress: 0, clock: 0, notes: "", roster: rosterProvider())
+            drawScreen(title: piece.title, part: part, status: "starting in \(String(format: "%.1f", max(0, remaining)))s", progress: 0, clock: 0, notes: "", roster: rosterProvider(), timeline: timelineRows(part: part, events: events, piece: piece, at: 0))
         }
         if plainDisplay && !printedStart {
             printedStart = true
@@ -817,13 +867,13 @@ func render(part: Part, piece: Piece, startClock: Double, secondsLimit: Double?,
         }
         if monotonic() - lastDraw > 0.1 {
             lastDraw = monotonic()
-            drawScreen(title: piece.title, part: part, status: "playing", progress: t / total, clock: t, notes: sample.label, roster: rosterProvider())
+            drawScreen(title: piece.title, part: part, status: "playing", progress: t / total, clock: t, notes: sample.label, roster: rosterProvider(), timeline: timelineRows(part: part, events: events, piece: piece, at: t))
         }
         t += step
         waitUntilClock(startClock + t)
     }
 
-    drawScreen(title: piece.title, part: part, status: stopRequested ? "stopped" : "finished", progress: min(1, t / total), clock: t, notes: "", roster: rosterProvider())
+    drawScreen(title: piece.title, part: part, status: stopRequested ? "stopped" : "finished", progress: min(1, t / total), clock: t, notes: "", roster: rosterProvider(), timeline: timelineRows(part: part, events: events, piece: piece, at: t))
     plainLine("\(part.title): \(stopRequested ? "stopped" : "finished") after \(String(format: "%.1f", t))s")
     usleep(700_000)
 }
