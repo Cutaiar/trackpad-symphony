@@ -17,7 +17,8 @@ assign open part          ─────▶  hello + optional part request
                               ◀─  welcome: assigned part
 answer clock pings          ◀──── 9 ping/pong samples
                               ◀─  ready
-all players ready?
+enough players ready?
+conductor presses Enter
 broadcast start time        ─────▶ wait, then render locally
 play strings locally          ─▶  play assigned part locally
 ```
@@ -34,7 +35,7 @@ offset = conductor_time - (local_send_time + round_trip_time / 2)
 
 The three lowest-latency samples are kept and their median offset is used. This is a small NTP/Cristian-style clock synchronization step. On a normal LAN it should usually align starts within a few milliseconds; asymmetrical Wi-Fi latency is the main error.
 
-The conductor chooses a start time five seconds in the future and broadcasts it in conductor-clock time. Each player converts it to its own clock with the measured offset. Every machine then schedules notes locally against that shared start instant.
+When at least `--players N` total machines are ready, the conductor presses Enter. The conductor chooses a start time five seconds in the future and broadcasts it in conductor-clock time. Each player converts it to its own clock with the measured offset. Every machine then schedules notes locally against that shared start instant. `--auto-start` keeps the old automatic behavior for scripts and tests.
 
 Why not stream audio? The trackpad is not an audio output; it needs precisely scheduled haptic actuations. Streaming control data would put Wi-Fi jitter in the music. Sending one clock-aligned start time is simpler and tighter.
 
@@ -49,13 +50,13 @@ Part order is fixed:
 3. woodwinds — second automatic join
 4. percussion — third automatic join
 
-A player can override assignment with `--part`. If the requested part is already taken, the conductor assigns the first open part instead. If every part is taken, the join is rejected.
+A player can override assignment with `--part`. Automatic assignment rotates through the four parts using the number of machines already in the roster. Once all four are occupied, additional machines duplicate parts in the same rotation, so eight total machines produce two of each part.
 
-`conduct --players N` controls how many total machines are required, including the conductor. The countdown starts only after every connected player has finished clock sync and marked itself ready.
+`conduct --players N` controls the minimum total machine count, including the conductor, before Enter can start the performance. It is not a maximum; additional machines can continue joining until the countdown begins.
 
 ## Score and rendering
 
-Pieces are embedded in the binary. The catalog currently contains Beethoven's **Ode to Joy** (about 57 seconds), Rossini's **William Tell Overture** finale excerpt (about 43 seconds), and Grieg's **In the Hall of the Mountain King** (about 50 seconds).
+Pieces are embedded in the binary. The catalog contains three classical arrangements plus genre sketches for 808 breakbeat, trap, swing, cumbia, salsa, waltz, house, funk, and reggae. Genre sketches use the same four-part model: strings carry lead lines, brass carries bass, woodwinds carry counterlines, and percussion carries the drum pattern.
 
 The score model is deliberately small:
 
@@ -63,6 +64,8 @@ The score model is deliberately small:
 - pitched events contain MIDI note numbers and velocity
 - percussion events contain a drum kind instead of notes
 - each part has its own event list
+- sequence notation can use explicit rests (`R`)
+- short notes are articulated slightly shorter than their notated spacing so repeated notes do not blur together
 
 The renderer is independent from networking. At about 20 ms control intervals — 5 ms while percussion is ringing — it:
 

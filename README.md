@@ -33,11 +33,7 @@ The installer puts the command in `~/.local/bin/trackpad-symphony`. If your shel
 trackpad-symphony --pieces
 ```
 
-Current pieces:
-
-- `ode-to-joy` — Beethoven, about 57 seconds
-- `william-tell` — Rossini, about 43 seconds
-- `mountain-king` — Grieg, about 50 seconds
+Current pieces: `ode-to-joy`, `william-tell`, `mountain-king`, `breakbeat-808`, `trap`, `swing`, `cumbia`, `salsa`, `waltz`, `house`, `funk`, and `reggae`. They are short haptic sketches, not full recordings.
 
 Use `--piece NAME` on the conductor or in solo mode:
 
@@ -62,9 +58,9 @@ On each other Mac:
 trackpad-symphony join
 ```
 
-The conductor is **strings**. Joining Macs automatically become **brass**, **woodwinds**, then **percussion**. When all four parts are ready, the performance starts together after a 5-second countdown.
+The conductor is **strings**. Joining Macs automatically rotate through **brass**, **woodwinds**, **percussion**, then duplicate parts as more machines join. When enough players are ready, the conductor presses **Enter**; everyone starts together after a 5-second countdown.
 
-For one, two, or three Macs:
+`--players N` means at least N total machines, including the conductor, must be ready before Enter works. Extra machines can still join. For one Mac:
 
 ```sh
 trackpad-symphony conduct --players 1
@@ -78,6 +74,7 @@ Useful options:
 trackpad-symphony join some-mac.local       join a conductor by name
 trackpad-symphony join --part percussion    choose a part
 trackpad-symphony solo strings              rehearse one part alone
+trackpad-symphony conduct --auto-start      start without Enter, for scripts
 trackpad-symphony --help                    all options
 ```
 

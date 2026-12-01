@@ -238,10 +238,15 @@ func sequenceEvents(_ raw: [(String, Double)], transpose: Int, velocity: Double 
     var out: [ScoreEvent] = []
     var beat = 0.0
     for (name, duration) in raw {
+        if name == "R" {
+            beat += duration
+            continue
+        }
         var note = midi(name) + transpose
         if let harmonyScale { note = diatonicThird(note, scale: harmonyScale) }
         if harmonyScale != nil && note > midi("G6") { note -= 12 }
-        out.append(ScoreEvent(startBeat: beat, durationBeats: duration, midis: [note], velocity: velocity))
+        let soundingDuration = duration <= 1 ? duration * 0.88 : duration
+        out.append(ScoreEvent(startBeat: beat, durationBeats: soundingDuration, midis: [note], velocity: velocity))
         beat += duration
     }
     return out
@@ -371,15 +376,21 @@ func williamTellPiece() -> Piece {
 }
 
 func mountainKingTheme() -> [(String, Double)] {
-    let first = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "F4", "C#4", "F4", "E4", "C4", "E4"]
-    let second = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4", "A4"]
-    let fourth = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4", "B3"]
-    var names: [String] = []
-    names += first
-    names += second
-    names += first
-    names += fourth
-    return names.map { ($0, 0.5) }
+    func phrase(_ head: [String], final: String, finalDuration: Double, rest: Double) -> [(String, Double)] {
+        var out = head.map { ($0, 0.5) }
+        out.append((final, finalDuration))
+        if rest > 0 { out.append(("R", rest)) }
+        return out
+    }
+
+    let firstHead = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "F4", "C#4", "F4", "E4", "C4"]
+    let secondHead = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4"]
+    var out: [(String, Double)] = []
+    out += phrase(firstHead, final: "E4", finalDuration: 1.5, rest: 0.5)
+    out += phrase(secondHead, final: "A4", finalDuration: 1.5, rest: 0.5)
+    out += phrase(firstHead, final: "E4", finalDuration: 1.5, rest: 0.5)
+    out += phrase(secondHead, final: "B3", finalDuration: 2, rest: 0)
+    return out
 }
 
 func mountainKingPiece() -> Piece {
@@ -433,15 +444,179 @@ func mountainKingPiece() -> Piece {
         .woodwinds: woodwinds.sorted { $0.startBeat < $1.startBeat },
         .percussion: percussion.sorted { $0.startBeat < $1.startBeat },
     ]
-    return Piece(id: "mountain-king", title: "In the Hall of the Mountain King — Grieg", bpm: 104, beats: scoreBeats(parts), parts: parts)
+    return Piece(id: "mountain-king", title: "In the Hall of the Mountain King — Grieg", bpm: 120, beats: scoreBeats(parts), parts: parts)
+}
+
+// MARK: - Genre score generator
+
+struct DrumHit {
+    let beat: Double
+    let drum: Drum
+    let velocity: Double
+}
+
+func loopedSequenceEvents(_ raw: [(String, Double)], totalBeats: Double, transpose: Int, velocity: Double = 1) -> [ScoreEvent] {
+    let cycle = raw.reduce(0.0) { $0 + $1.1 }
+    guard cycle > 0 else { return [] }
+    var out: [ScoreEvent] = []
+    var cycleStart = 0.0
+    while cycleStart < totalBeats {
+        var local = 0.0
+        for (name, duration) in raw {
+            let start = cycleStart + local
+            if name != "R" && start < totalBeats {
+                let clipped = min(duration <= 1 ? duration * 0.88 : duration, totalBeats - start)
+                out.append(ScoreEvent(startBeat: start, durationBeats: clipped, midis: [midi(name) + transpose], velocity: velocity))
+            }
+            local += duration
+        }
+        cycleStart += cycle
+    }
+    return out
+}
+
+func loopedDrums(totalBeats: Double, cycleBeats: Double, pattern: [DrumHit]) -> [ScoreEvent] {
+    var out: [ScoreEvent] = []
+    var cycleStart = 0.0
+    while cycleStart < totalBeats {
+        for hit in pattern {
+            let start = cycleStart + hit.beat
+            guard start < totalBeats else { continue }
+            let duration = hit.drum == .crash ? 0.22 : hit.drum == .kick ? 0.14 : hit.drum == .tap ? 0.1 : 0.055
+            out.append(ScoreEvent(startBeat: start, durationBeats: duration, velocity: hit.velocity, drum: hit.drum))
+        }
+        cycleStart += cycleBeats
+    }
+    return out
+}
+
+func sortParts(_ parts: [Part: [ScoreEvent]]) -> [Part: [ScoreEvent]] {
+    parts.mapValues { $0.sorted { $0.startBeat < $1.startBeat } }
+}
+
+func genrePiece(id: String, title: String, bpm: Double, bars: Int, beatsPerBar: Double = 4, melody: [(String, Double)], bass: [(String, Double)], counter: [(String, Double)], drums: [DrumHit]) -> Piece {
+    let total = Double(bars) * beatsPerBar
+    let parts: [Part: [ScoreEvent]] = [
+        .strings: loopedSequenceEvents(melody, totalBeats: total, transpose: 12),
+        .brass: loopedSequenceEvents(bass, totalBeats: total, transpose: 12, velocity: 0.95),
+        .woodwinds: loopedSequenceEvents(counter, totalBeats: total, transpose: 12, velocity: 0.72),
+        .percussion: loopedDrums(totalBeats: total, cycleBeats: beatsPerBar, pattern: drums),
+    ]
+    return Piece(id: id, title: title, bpm: bpm, beats: scoreBeats(parts), parts: sortParts(parts))
+}
+
+func breakbeat808Piece() -> Piece {
+    let melody: [(String, Double)] = [("R", 1), ("E4", 0.5), ("G4", 0.5), ("A4", 1), ("R", 1), ("G4", 0.5), ("E4", 0.5), ("D4", 1), ("R", 1.5), ("C4", 0.5)]
+    let bass: [(String, Double)] = [("C2", 1), ("R", 0.5), ("C2", 0.5), ("D#2", 0.5), ("R", 0.5), ("G2", 0.75), ("R", 0.25)]
+    let counter: [(String, Double)] = [("R", 0.5), ("C4", 0.25), ("D#4", 0.25), ("R", 1), ("G4", 0.5), ("R", 1.5)]
+    let drums = [
+        DrumHit(beat: 0, drum: .kick, velocity: 1), DrumHit(beat: 0.75, drum: .kick, velocity: 0.8), DrumHit(beat: 2.25, drum: .kick, velocity: 0.9),
+        DrumHit(beat: 1, drum: .tap, velocity: 0.9), DrumHit(beat: 3, drum: .tap, velocity: 1),
+        DrumHit(beat: 0.5, drum: .hat, velocity: 0.55), DrumHit(beat: 1.5, drum: .hat, velocity: 0.5), DrumHit(beat: 2, drum: .hat, velocity: 0.45), DrumHit(beat: 2.5, drum: .hat, velocity: 0.5), DrumHit(beat: 3.5, drum: .hat, velocity: 0.6),
+    ]
+    return genrePiece(id: "breakbeat-808", title: "808 Breakbeat — hip-hop sketch", bpm: 92, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func trapPiece() -> Piece {
+    let melody: [(String, Double)] = [("R", 0.5), ("C4", 0.25), ("D#4", 0.25), ("R", 0.5), ("G4", 0.5), ("R", 1), ("C5", 0.5), ("A#4", 0.5), ("G4", 0.5), ("R", 3.5)]
+    let bass: [(String, Double)] = [("C2", 1.5), ("R", 0.5), ("C2", 0.5), ("D#2", 0.5), ("G2", 1)]
+    let counter: [(String, Double)] = [("G4", 0.5), ("R", 0.5), ("G4", 0.5), ("R", 0.5), ("G#4", 0.5), ("R", 1.5)]
+    var drums = [
+        DrumHit(beat: 0, drum: .kick, velocity: 1), DrumHit(beat: 1.75, drum: .kick, velocity: 0.75), DrumHit(beat: 2.5, drum: .kick, velocity: 0.9),
+        DrumHit(beat: 2, drum: .tap, velocity: 1),
+    ]
+    for beat in [0.0, 0.25, 0.5, 0.75, 1.25, 1.5, 2.25, 2.75, 3.0, 3.333, 3.667] {
+        drums.append(DrumHit(beat: beat, drum: .hat, velocity: beat == 0 ? 0.6 : 0.42))
+    }
+    return genrePiece(id: "trap", title: "Trap — half-time sketch", bpm: 140, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func swingPiece() -> Piece {
+    let melody: [(String, Double)] = [("C4", 0.67), ("E4", 0.33), ("G4", 0.67), ("A4", 0.33), ("A#4", 1), ("A4", 0.5), ("G4", 0.5), ("E4", 0.67), ("D4", 0.33), ("C4", 1), ("R", 2)]
+    let bass: [(String, Double)] = [("C2", 1), ("E2", 1), ("G2", 1), ("A2", 1)]
+    let counter: [(String, Double)] = [("R", 0.67), ("C4", 0.33), ("R", 0.67), ("E4", 0.33), ("R", 0.67), ("G4", 0.33), ("R", 1)]
+    var drums = [DrumHit(beat: 0, drum: .kick, velocity: 0.65), DrumHit(beat: 2, drum: .kick, velocity: 0.55), DrumHit(beat: 1, drum: .tap, velocity: 0.45), DrumHit(beat: 3, drum: .tap, velocity: 0.5)]
+    for beat in [0.0, 0.67, 1.0, 1.67, 2.0, 2.67, 3.0, 3.67] {
+        drums.append(DrumHit(beat: beat, drum: .hat, velocity: beat.truncatingRemainder(dividingBy: 1) == 0 ? 0.65 : 0.42))
+    }
+    return genrePiece(id: "swing", title: "Swing — jazz sketch", bpm: 132, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func cumbiaPiece() -> Piece {
+    let melody: [(String, Double)] = [("C4", 0.5), ("D4", 0.5), ("E4", 0.5), ("G4", 0.5), ("A4", 1), ("G4", 0.5), ("E4", 0.5), ("D4", 0.5), ("C4", 0.5), ("R", 1), ("E4", 0.5), ("D4", 0.5), ("C4", 1)]
+    let bass: [(String, Double)] = [("C2", 0.5), ("R", 0.5), ("C2", 0.5), ("R", 0.5), ("G2", 0.5), ("R", 0.5), ("A2", 0.5), ("G2", 0.5)]
+    let counter: [(String, Double)] = [("R", 0.5), ("E4", 0.5), ("R", 0.5), ("G4", 0.5), ("R", 0.5), ("E4", 0.5), ("R", 0.5), ("D4", 0.5)]
+    var drums = [DrumHit(beat: 0, drum: .kick, velocity: 0.8), DrumHit(beat: 2, drum: .kick, velocity: 0.75)]
+    for beat in [0.5, 1.5, 2.5, 3.5] { drums.append(DrumHit(beat: beat, drum: .tap, velocity: 0.62)) }
+    for beat in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5] { drums.append(DrumHit(beat: beat, drum: .hat, velocity: 0.34)) }
+    return genrePiece(id: "cumbia", title: "Cumbia — dance sketch", bpm: 96, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func salsaPiece() -> Piece {
+    let melody: [(String, Double)] = [("E4", 0.5), ("G4", 0.5), ("A4", 0.5), ("C5", 0.5), ("B4", 0.5), ("A4", 0.5), ("G4", 1), ("R", 0.5), ("E4", 0.5), ("G4", 0.5), ("A4", 0.5), ("G4", 1), ("E4", 0.5), ("D4", 0.5)]
+    let bass: [(String, Double)] = [("R", 1.5), ("G2", 0.5), ("C3", 1), ("R", 1)]
+    let counter: [(String, Double)] = [("R", 0.5), ("E4", 0.5), ("G4", 0.5), ("C5", 0.5), ("R", 0.5), ("G4", 0.5), ("E4", 0.5), ("R", 0.5)]
+    var drums = [DrumHit(beat: 0, drum: .kick, velocity: 0.72), DrumHit(beat: 4, drum: .kick, velocity: 0.72)]
+    for beat in [0.0, 1.5, 4.0, 5.0, 7.0] { drums.append(DrumHit(beat: beat, drum: .tap, velocity: 0.72)) }
+    for beat in [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5] { drums.append(DrumHit(beat: beat, drum: .hat, velocity: 0.38)) }
+    return genrePiece(id: "salsa", title: "Salsa — clave sketch", bpm: 100, bars: 8, beatsPerBar: 8, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func waltzGenrePiece() -> Piece {
+    let melody: [(String, Double)] = [("C4", 1), ("E4", 0.5), ("G4", 0.5), ("C5", 1), ("B4", 1), ("A4", 0.5), ("G4", 0.5), ("F4", 1)]
+    let bass: [(String, Double)] = [("C2", 1), ("R", 2)]
+    let counter: [(String, Double)] = [("R", 1), ("E4", 0.5), ("G4", 0.5), ("R", 1)]
+    let drums = [DrumHit(beat: 0, drum: .kick, velocity: 0.7), DrumHit(beat: 1, drum: .tap, velocity: 0.35), DrumHit(beat: 2, drum: .tap, velocity: 0.35)]
+    return genrePiece(id: "waltz", title: "Waltz — three-step sketch", bpm: 150, bars: 32, beatsPerBar: 3, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func housePiece() -> Piece {
+    let melody: [(String, Double)] = [("R", 1), ("C4", 0.5), ("D#4", 0.5), ("G4", 1), ("R", 1), ("A#4", 0.5), ("G4", 0.5), ("D#4", 1), ("R", 2)]
+    let bass: [(String, Double)] = [("R", 0.5), ("C2", 0.5), ("R", 0.5), ("C2", 0.5), ("R", 0.5), ("D#2", 0.5), ("R", 0.5), ("G2", 0.5)]
+    let counter: [(String, Double)] = [("C4", 0.5), ("E4", 0.5), ("G4", 0.5), ("C5", 0.5)]
+    var drums: [DrumHit] = []
+    for beat in [0.0, 1.0, 2.0, 3.0] { drums.append(DrumHit(beat: beat, drum: .kick, velocity: 1)) }
+    for beat in [1.0, 3.0] { drums.append(DrumHit(beat: beat, drum: .tap, velocity: 0.7)) }
+    for beat in [0.5, 1.5, 2.5, 3.5] { drums.append(DrumHit(beat: beat, drum: .hat, velocity: 0.58)) }
+    return genrePiece(id: "house", title: "House — four-on-the-floor sketch", bpm: 124, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func funkPiece() -> Piece {
+    let melody: [(String, Double)] = [("C4", 0.25), ("R", 0.25), ("D#4", 0.5), ("R", 0.5), ("G4", 0.25), ("R", 0.75), ("A#4", 0.5), ("G4", 0.5), ("D#4", 0.5), ("R", 4)]
+    let bass: [(String, Double)] = [("C2", 0.25), ("R", 0.25), ("C2", 0.5), ("R", 0.5), ("D#2", 0.25), ("R", 0.75), ("G2", 0.5), ("A#2", 0.5), ("R", 0.5)]
+    let counter: [(String, Double)] = [("R", 1), ("C4", 0.25), ("E4", 0.25), ("R", 0.5), ("G4", 0.5), ("R", 1.5)]
+    var drums = [DrumHit(beat: 0, drum: .kick, velocity: 1), DrumHit(beat: 0.75, drum: .kick, velocity: 0.75), DrumHit(beat: 2.5, drum: .kick, velocity: 0.85), DrumHit(beat: 1, drum: .tap, velocity: 1), DrumHit(beat: 3, drum: .tap, velocity: 1)]
+    for step in 0..<16 { drums.append(DrumHit(beat: Double(step) * 0.25, drum: .hat, velocity: step % 4 == 0 ? 0.48 : 0.28)) }
+    return genrePiece(id: "funk", title: "Funk — syncopated sketch", bpm: 100, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
+}
+
+func reggaePiece() -> Piece {
+    let melody: [(String, Double)] = [("R", 0.5), ("C4", 0.5), ("E4", 1), ("G4", 0.5), ("A4", 1), ("G4", 0.5), ("E4", 0.5), ("D4", 0.5), ("C4", 1), ("R", 2)]
+    let bass: [(String, Double)] = [("R", 1), ("C2", 1), ("R", 1), ("G2", 0.5), ("A2", 0.5)]
+    let counter: [(String, Double)] = [("R", 0.5), ("C4", 0.5), ("R", 0.5), ("E4", 0.5), ("R", 0.5), ("G4", 0.5), ("R", 0.5), ("E4", 0.5)]
+    var drums = [DrumHit(beat: 2, drum: .kick, velocity: 0.9), DrumHit(beat: 2, drum: .tap, velocity: 0.8), DrumHit(beat: 1.5, drum: .tap, velocity: 0.35)]
+    for beat in [0.5, 1.5, 2.5, 3.5] { drums.append(DrumHit(beat: beat, drum: .hat, velocity: 0.42)) }
+    return genrePiece(id: "reggae", title: "Reggae — one-drop sketch", bpm: 76, bars: 16, melody: melody, bass: bass, counter: counter, drums: drums)
 }
 
 let defaultPieceID = "ode-to-joy"
-let availablePieceIDs = ["ode-to-joy", "william-tell", "mountain-king"]
+let availablePieceIDs = ["ode-to-joy", "william-tell", "mountain-king", "breakbeat-808", "trap", "swing", "cumbia", "salsa", "waltz", "house", "funk", "reggae"]
 
 func makePiece(id: String = defaultPieceID) -> Piece? {
-    if id == "william-tell" { return williamTellPiece() }
-    if id == "mountain-king" { return mountainKingPiece() }
+    switch id {
+    case "william-tell": return williamTellPiece()
+    case "mountain-king": return mountainKingPiece()
+    case "breakbeat-808": return breakbeat808Piece()
+    case "trap": return trapPiece()
+    case "swing": return swingPiece()
+    case "cumbia": return cumbiaPiece()
+    case "salsa": return salsaPiece()
+    case "waltz": return waltzGenrePiece()
+    case "house": return housePiece()
+    case "funk": return funkPiece()
+    case "reggae": return reggaePiece()
+    default: break
+    }
     guard id == defaultPieceID else { return nil }
     let strings = melodyEvents(transpose: 24, velocity: 1)
     let woodwinds = melodyEvents(transpose: 24, velocity: 0.72, harmony: true)
@@ -673,6 +848,13 @@ func plainLine(_ text: String) {
     if plainDisplay { print(text); fflush(stdout) }
 }
 
+func watchForEnter(_ action: @escaping () -> Void) {
+    FileHandle.standardInput.readabilityHandler = { handle in
+        let data = handle.availableData
+        if data.contains(0x0a) || data.contains(0x0d) { action() }
+    }
+}
+
 // MARK: - Network messages
 
 struct Message: Codable {
@@ -736,6 +918,7 @@ final class ConductorServer {
     let port: UInt16
     let expectedPlayers: Int
     let pieceID: String
+    let autoStart: Bool
     let queue = DispatchQueue(label: "trackpad-symphony.conductor")
     let lock = NSLock()
     var listener: NWListener?
@@ -743,11 +926,13 @@ final class ConductorServer {
     var links: [UUID: Link] = [:]
     var startServerTime: Double?
     var listenerError: String?
+    var enterRequested = false
 
-    init(port: UInt16, expectedPlayers: Int, pieceID: String) {
+    init(port: UInt16, expectedPlayers: Int, pieceID: String, autoStart: Bool = false) {
         self.port = port
         self.expectedPlayers = expectedPlayers
         self.pieceID = pieceID
+        self.autoStart = autoStart
         let localID = UUID()
         players[localID] = Player(id: localID, name: machineName(), part: .strings, ready: true, local: true)
     }
@@ -825,14 +1010,7 @@ final class ConductorServer {
                 return
             }
             let requested = message.requestedPart.flatMap(Part.init(rawValue:))
-            let available = Part.allCases.filter { part in !players.values.contains { $0.part == part } }
-            if available.isEmpty {
-                send(Message(type: "reject", reason: "all four parts are already taken"), to: link)
-                link.connection.cancel()
-                return
-            }
-            let part: Part
-            if let requested, available.contains(requested) { part = requested } else { part = available.first! }
+            let part = requested ?? Part.allCases[players.count % Part.allCases.count]
             players[link.id] = Player(id: link.id, name: message.name ?? "unknown Mac", part: part, ready: false, local: false)
             send(Message(type: "welcome", part: part.rawValue, serverTime: monotonic()), to: link)
         case "ping":
@@ -845,8 +1023,17 @@ final class ConductorServer {
         }
     }
 
+    func requestStart() {
+        queue.async {
+            guard self.players.count >= self.expectedPlayers, self.players.values.allSatisfy({ $0.ready }) else { return }
+            self.enterRequested = true
+            self.checkStart()
+        }
+    }
+
     func checkStart() {
         guard startServerTime == nil else { return }
+        guard autoStart || enterRequested else { return }
         guard players.count >= expectedPlayers, players.values.allSatisfy({ $0.ready }) else { return }
         guard let piece = makePiece(id: pieceID) else { return }
         let start = monotonic() + 5
@@ -858,8 +1045,11 @@ final class ConductorServer {
         queue.sync { players.values.map { RosterEntry(name: $0.name, part: $0.part, ready: $0.ready, local: $0.local) } }
     }
 
-    func snapshot() -> (start: Double?, error: String?, count: Int) {
-        queue.sync { (startServerTime, listenerError, players.count) }
+    func snapshot() -> (start: Double?, error: String?, count: Int, canStart: Bool) {
+        queue.sync {
+            let canStart = players.count >= expectedPlayers && players.values.allSatisfy { $0.ready }
+            return (startServerTime, listenerError, players.count, canStart)
+        }
     }
 }
 
@@ -1060,21 +1250,25 @@ struct Options {
     var port: UInt16 = 47777
     var players = 4
     var pieceID = defaultPieceID
+    var autoStart = false
     var secondsLimit: Double?
 }
 
 func usage() -> String {
     """
-      trackpad-symphony                         conduct a 4-Mac performance on this Mac
-      trackpad-symphony conduct --players 2      conduct a smaller ensemble
+      trackpad-symphony                         conduct a performance on this Mac
+      trackpad-symphony conduct --players 8      allow a larger ensemble
       trackpad-symphony join                     find a conductor on this network
       trackpad-symphony join other-mac.local     join a conductor by name
       trackpad-symphony join HOST --part brass   join as a chosen part
       trackpad-symphony solo strings             rehearse one part without networking
 
-      parts: strings, brass, woodwinds, percussion
-      pieces: ode-to-joy, william-tell, mountain-king
+      parts: strings, brass, woodwinds, percussion; extra players duplicate parts
+      pieces: ode-to-joy, william-tell, mountain-king, breakbeat-808, trap,
+              swing, cumbia, salsa, waltz, house, funk, reggae
+      conducting: players join, then the conductor presses Enter to start
       options: --piece NAME --port N --seconds N --external --no-motor --plain
+               --auto-start starts without Enter, useful for scripts/tests
       list pieces: trackpad-symphony --pieces
     """
 }
@@ -1126,7 +1320,7 @@ if let value = value(for: "--port") {
     options.port = number
 }
 if let value = value(for: "--players") {
-    guard let number = Int(value), number > 0, number <= 4 else { fail("--players needs a number from 1 to 4.", code: 64) }
+    guard let number = Int(value), number > 0, number <= 64 else { fail("--players needs a number from 1 to 64.", code: 64) }
     options.players = number
 }
 if let value = value(for: "--seconds") {
@@ -1134,12 +1328,13 @@ if let value = value(for: "--seconds") {
     options.secondsLimit = number
 }
 if let value = value(for: "--piece") {
-    guard makePiece(id: value) != nil else { fail("Unknown piece '\(value)'. Available piece: \(defaultPieceID).", code: 64) }
+    guard makePiece(id: value) != nil else { fail("Unknown piece '\(value)'. Available pieces: \(availablePieceIDs.joined(separator: ", ")).", code: 64) }
     options.pieceID = value
 }
 preferExternal = flagExists("--external")
 noMotor = flagExists("--no-motor")
 plainDisplay = flagExists("--plain")
+options.autoStart = flagExists("--auto-start")
 
 if options.mode == .join {
     if let host = args.first, !host.hasPrefix("--") {
@@ -1168,17 +1363,24 @@ if motor == nil && noMotor { motorPointer = nil }
 
 switch options.mode {
 case .conduct:
-    let server = ConductorServer(port: options.port, expectedPlayers: options.players, pieceID: options.pieceID)
+    let server = ConductorServer(port: options.port, expectedPlayers: options.players, pieceID: options.pieceID, autoStart: options.autoStart)
     server.start()
-    plainLine("conducting on port \(options.port); waiting for \(options.players) player(s)")
+    watchForEnter { server.requestStart() }
+    plainLine("conducting on port \(options.port); waiting for at least \(options.players) player(s); press Enter to start")
     var lastError: String?
+    var announcedReady = false
     while !stopRequested {
         let snap = server.snapshot()
         if let error = snap.error, error != lastError {
             lastError = error
             plainLine("listener error: \(error)")
         }
-        drawScreen(title: piece.title, part: .strings, status: "waiting for players (\(snap.count)/\(options.players))", progress: 0, clock: 0, notes: "", roster: server.roster())
+        if snap.canStart && !announcedReady {
+            announcedReady = true
+            plainLine("ready — press Enter to start")
+        }
+        let status = snap.canStart ? "ready — press Enter to start" : "waiting for players (\(snap.count)/\(options.players))"
+        drawScreen(title: piece.title, part: .strings, status: status, progress: 0, clock: 0, notes: "", roster: server.roster())
         if snap.start != nil { break }
         usleep(100_000)
     }
