@@ -312,7 +312,17 @@ func williamTellTheme() -> [(String, Double)] {
     let gallop: [(String, Double)] = [("G4", 0.25), ("G4", 0.25), ("G4", 0.5), ("G4", 0.25), ("G4", 0.25), ("G4", 0.5)]
     let rise: [(String, Double)] = [("G4", 0.25), ("G4", 0.25), ("C5", 0.5), ("D5", 0.5), ("E5", 0.5)]
     let cadence: [(String, Double)] = [("G4", 0.25), ("C5", 0.25), ("E5", 0.5), ("D5", 0.5), ("B4", 0.5)]
-    return gallop + rise + gallop + cadence + gallop + rise + gallop + cadence + [("C5", 2)]
+    var out: [(String, Double)] = []
+    out += gallop
+    out += rise
+    out += gallop
+    out += cadence
+    out += gallop
+    out += rise
+    out += gallop
+    out += cadence
+    out.append(("C5", 2))
+    return out
 }
 
 func williamTellPiece() -> Piece {
@@ -364,7 +374,12 @@ func mountainKingTheme() -> [(String, Double)] {
     let first = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "F4", "C#4", "F4", "E4", "C4", "E4"]
     let second = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4", "A4"]
     let fourth = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4", "B3"]
-    return (first + second + first + fourth).map { ($0, 0.5) }
+    var names: [String] = []
+    names += first
+    names += second
+    names += first
+    names += fourth
+    return names.map { ($0, 0.5) }
 }
 
 func mountainKingPiece() -> Piece {
