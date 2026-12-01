@@ -55,7 +55,7 @@ A player can override assignment with `--part`. If the requested part is already
 
 ## Score and rendering
 
-The current piece is embedded in the binary: Beethoven's **Ode to Joy**, arranged as a roughly 57-second demonstration at 76 BPM.
+Pieces are embedded in the binary. The catalog currently contains Beethoven's **Ode to Joy** (about 57 seconds), Rossini's **William Tell Overture** finale excerpt (about 43 seconds), and Grieg's **In the Hall of the Mountain King** (about 50 seconds).
 
 The score model is deliberately small:
 
@@ -111,4 +111,10 @@ The prototype separates four replaceable layers:
 3. **network coordinator** — replace LAN TCP/Bonjour later if needed
 4. **haptic backend** — replace the private API if Apple exposes a better one
 
-The start message already carries a piece identifier and each binary has a small piece catalog. The catalog currently contains only `ode-to-joy`; adding another classical piece means adding another score function and catalog entry, not changing the synchronization or playback layers.
+The start message already carries a piece identifier and each binary has the same small piece catalog. Adding another classical piece means adding another score function and catalog entry, not changing the synchronization or playback layers.
+
+## Build and install decision
+
+The binary targets Apple Silicon only. That keeps the build fast and simple; Force Touch MacBooks in active use are overwhelmingly Apple Silicon, and maintaining a second architecture is not useful for this prototype.
+
+`install.sh` downloads the repository tarball rather than requiring a clone. It builds locally because the project is unsigned and this avoids distributing a binary that macOS Gatekeeper would challenge. It installs the resulting executable to `~/.local/bin/trackpad-symphony`. Every Mac still needs the same repository version so their embedded scores match.

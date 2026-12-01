@@ -225,6 +225,46 @@ func melodyEvents(transpose: Int, velocity: Double = 1, harmony: Bool = false) -
     return out
 }
 
+// Generic helpers for the additional piece arrangements.
+func diatonicThird(_ note: Int, scale: [Int]) -> Int {
+    guard let degree = scale.firstIndex(of: note % 12) else { return note + 3 }
+    let target = scale[(degree + 2) % scale.count]
+    var delta = (target - note % 12 + 12) % 12
+    if delta == 0 { delta = 12 }
+    return note + delta
+}
+
+func sequenceEvents(_ raw: [(String, Double)], transpose: Int, velocity: Double = 1, harmonyScale: [Int]? = nil) -> [ScoreEvent] {
+    var out: [ScoreEvent] = []
+    var beat = 0.0
+    for (name, duration) in raw {
+        var note = midi(name) + transpose
+        if let harmonyScale { note = diatonicThird(note, scale: harmonyScale) }
+        if harmonyScale != nil && note > midi("G6") { note -= 12 }
+        out.append(ScoreEvent(startBeat: beat, durationBeats: duration, midis: [note], velocity: velocity))
+        beat += duration
+    }
+    return out
+}
+
+func repeated(_ theme: [(String, Double)], times: Int) -> [(String, Double)] {
+    var out: [(String, Double)] = []
+    for _ in 0..<times { out += theme }
+    return out
+}
+
+func scaleVelocity(_ events: [ScoreEvent], by amount: Double, after beat: Double = -1) -> [ScoreEvent] {
+    events.map { event in
+        var copy = event
+        if event.startBeat >= beat { copy.velocity *= amount }
+        return copy
+    }
+}
+
+func scoreBeats(_ parts: [Part: [ScoreEvent]]) -> Double {
+    parts.values.flatMap { $0 }.map { $0.startBeat + $0.durationBeats }.max() ?? 0
+}
+
 func brassEvents() -> [ScoreEvent] {
     // Two half-note bass impulses per bar: mostly tonic/dominant, intentionally simple and sturdy.
     let bars: [(String, String)] = [
@@ -268,9 +308,125 @@ func percussionEvents() -> [ScoreEvent] {
     return out
 }
 
+func williamTellTheme() -> [(String, Double)] {
+    let gallop: [(String, Double)] = [("G4", 0.25), ("G4", 0.25), ("G4", 0.5), ("G4", 0.25), ("G4", 0.25), ("G4", 0.5)]
+    let rise: [(String, Double)] = [("G4", 0.25), ("G4", 0.25), ("C5", 0.5), ("D5", 0.5), ("E5", 0.5)]
+    let cadence: [(String, Double)] = [("G4", 0.25), ("C5", 0.25), ("E5", 0.5), ("D5", 0.5), ("B4", 0.5)]
+    return gallop + rise + gallop + cadence + gallop + rise + gallop + cadence + [("C5", 2)]
+}
+
+func williamTellPiece() -> Piece {
+    let raw = repeated(williamTellTheme(), times: 5)
+    var strings = sequenceEvents(raw, transpose: 12)
+    strings[strings.count - 1].durationBeats += 4
+    strings = strings.map { event in
+        var copy = event
+        let repetition = min(4, Int(event.startBeat / 18))
+        copy.velocity *= 0.72 + Double(repetition) * 0.07
+        return copy
+    }
+
+    var woodwindEvents = sequenceEvents(raw, transpose: 12, velocity: 0.68, harmonyScale: [0, 2, 4, 5, 7, 9, 11])
+    woodwindEvents[woodwindEvents.count - 1].durationBeats += 4
+    let woodwinds = woodwindEvents.filter { $0.startBeat >= 18 }
+
+    var brass: [ScoreEvent] = []
+    for bar in 0..<44 {
+        let start = Double(bar * 2)
+        let inTheme = bar % 9
+        let root = (inTheme == 3 || inTheme == 7) ? "G2" : "C3"
+        let repetition = min(4, Int(start / 18))
+        brass.append(ScoreEvent(startBeat: start, durationBeats: 2, midis: [midi(root)], velocity: 0.65 + Double(repetition) * 0.08))
+    }
+    brass.append(ScoreEvent(startBeat: 88, durationBeats: 6, midis: [midi("C3"), midi("G3"), midi("C4")], velocity: 1))
+
+    var percussion: [ScoreEvent] = []
+    for beat in 0..<94 {
+        let start = Double(beat)
+        let intensity = start < 18 ? 0.55 : start < 36 ? 0.7 : start < 54 ? 0.85 : 1.0
+        percussion.append(ScoreEvent(startBeat: start, durationBeats: 0.14, velocity: intensity, drum: .kick))
+        percussion.append(ScoreEvent(startBeat: start + 0.25, durationBeats: 0.06, velocity: 0.42 * intensity, drum: .hat))
+        percussion.append(ScoreEvent(startBeat: start + 0.5, durationBeats: 0.1, velocity: 0.58 * intensity, drum: .tap))
+        percussion.append(ScoreEvent(startBeat: start + 0.75, durationBeats: 0.06, velocity: 0.42 * intensity, drum: .hat))
+    }
+    percussion.append(ScoreEvent(startBeat: 88, durationBeats: 0.2, velocity: 1, drum: .crash))
+
+    let parts: [Part: [ScoreEvent]] = [
+        .strings: strings.sorted { $0.startBeat < $1.startBeat },
+        .brass: brass.sorted { $0.startBeat < $1.startBeat },
+        .woodwinds: woodwinds.sorted { $0.startBeat < $1.startBeat },
+        .percussion: percussion.sorted { $0.startBeat < $1.startBeat },
+    ]
+    return Piece(id: "william-tell", title: "William Tell Overture — Rossini", bpm: 132, beats: scoreBeats(parts), parts: parts)
+}
+
+func mountainKingTheme() -> [(String, Double)] {
+    let first = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "F4", "C#4", "F4", "E4", "C4", "E4"]
+    let second = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4", "A4"]
+    let fourth = ["B3", "C#4", "D4", "E4", "F#4", "D4", "F#4", "B4", "A4", "F#4", "D4", "F#4", "B3"]
+    return (first + second + first + fourth).map { ($0, 0.5) }
+}
+
+func mountainKingPiece() -> Piece {
+    let themeBeats = mountainKingTheme().reduce(0.0) { $0 + $1.1 }
+    let secondPass = themeBeats
+    let finalPass = themeBeats * 2
+    let themeEnd = themeBeats * 3
+    let pieceEnd = themeEnd + 8
+
+    var raw = repeated(mountainKingTheme(), times: 3)
+    raw.append(("B3", 8))
+    var strings = sequenceEvents(raw, transpose: 12)
+    strings = strings.map { event in
+        var copy = event
+        copy.velocity *= event.startBeat < secondPass ? 0.65 : event.startBeat < finalPass ? 0.82 : 1.0
+        return copy
+    }
+
+    let harmony = sequenceEvents(raw, transpose: 12, velocity: 0.66, harmonyScale: [11, 1, 2, 4, 5, 7, 9])
+    let woodwinds = harmony.filter { $0.startBeat >= secondPass }
+
+    var brass: [ScoreEvent] = []
+    for step in 0..<Int(themeEnd / 2) {
+        let start = Double(step * 2)
+        let phrasePosition = start.truncatingRemainder(dividingBy: themeBeats)
+        let root = phrasePosition < themeBeats / 2 ? "B2" : "F#2"
+        let intensity = start < secondPass ? 0.55 : start < finalPass ? 0.78 : 1.0
+        brass.append(ScoreEvent(startBeat: start, durationBeats: 2, midis: [midi(root)], velocity: intensity))
+    }
+    brass.append(ScoreEvent(startBeat: themeEnd, durationBeats: 8, midis: [midi("B2"), midi("F#3"), midi("B3")], velocity: 1))
+
+    var percussion: [ScoreEvent] = []
+    for beat in 0..<Int(pieceEnd) {
+        let start = Double(beat)
+        if start < secondPass {
+            if beat % 4 == 0 { percussion.append(ScoreEvent(startBeat: start, durationBeats: 0.15, velocity: 0.55, drum: .kick)) }
+        } else if start < finalPass {
+            if beat % 2 == 0 { percussion.append(ScoreEvent(startBeat: start, durationBeats: 0.15, velocity: 0.72, drum: .kick)) }
+            percussion.append(ScoreEvent(startBeat: start + 0.5, durationBeats: 0.06, velocity: 0.35, drum: .hat))
+        } else {
+            percussion.append(ScoreEvent(startBeat: start, durationBeats: 0.14, velocity: 0.9, drum: .kick))
+            if beat % 2 == 1 { percussion.append(ScoreEvent(startBeat: start, durationBeats: 0.1, velocity: 0.55, drum: .tap)) }
+            percussion.append(ScoreEvent(startBeat: start + 0.5, durationBeats: 0.06, velocity: 0.45, drum: .hat))
+        }
+    }
+    percussion.append(ScoreEvent(startBeat: themeEnd, durationBeats: 0.24, velocity: 1, drum: .crash))
+
+    let parts: [Part: [ScoreEvent]] = [
+        .strings: strings.sorted { $0.startBeat < $1.startBeat },
+        .brass: brass.sorted { $0.startBeat < $1.startBeat },
+        .woodwinds: woodwinds.sorted { $0.startBeat < $1.startBeat },
+        .percussion: percussion.sorted { $0.startBeat < $1.startBeat },
+    ]
+    return Piece(id: "mountain-king", title: "In the Hall of the Mountain King — Grieg", bpm: 104, beats: scoreBeats(parts), parts: parts)
+}
+
 let defaultPieceID = "ode-to-joy"
+let availablePieceIDs = ["ode-to-joy", "william-tell", "mountain-king"]
 
 func makePiece(id: String = defaultPieceID) -> Piece? {
+    if id == "william-tell" { return williamTellPiece() }
+    if id == "mountain-king" { return mountainKingPiece() }
     guard id == defaultPieceID else { return nil }
     let strings = melodyEvents(transpose: 24, velocity: 1)
     let woodwinds = melodyEvents(transpose: 24, velocity: 0.72, harmony: true)
@@ -290,7 +446,7 @@ func makePiece(id: String = defaultPieceID) -> Piece? {
 
 func requirePiece(_ id: String) -> Piece {
     guard let piece = makePiece(id: id) else {
-        fail("Unknown piece '\(id)'. Available piece: \(defaultPieceID).", code: 64)
+        fail("Unknown piece '\(id)'. Available pieces: \(availablePieceIDs.joined(separator: ", ")).", code: 64)
     }
     return piece
 }
@@ -902,13 +1058,23 @@ func usage() -> String {
       trackpad-symphony solo strings             rehearse one part without networking
 
       parts: strings, brass, woodwinds, percussion
-      options: --piece ode-to-joy --port N --seconds N --external --no-motor --plain
+      pieces: ode-to-joy, william-tell, mountain-king
+      options: --piece NAME --port N --seconds N --external --no-motor --plain
+      list pieces: trackpad-symphony --pieces
     """
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
 if args.contains("--help") || args.contains("-h") {
     print(usage())
+    exit(0)
+}
+if args.contains("--pieces") {
+    for id in availablePieceIDs {
+        if let piece = makePiece(id: id) {
+            print("\(id.padding(toLength: 14, withPad: " ", startingAt: 0)) \(piece.title) · \(Int(piece.seconds.rounded()))s")
+        }
+    }
     exit(0)
 }
 
