@@ -33,10 +33,10 @@ On each other Mac:
 
 The conductor is **strings**. Joining Macs automatically become **brass**, **woodwinds**, then **percussion**. When all four parts are ready, the performance starts together after a 5-second countdown.
 
-For two or three Macs:
+For one, two, or three Macs:
 
 ```sh
-./trackpad-symphony conduct --players 2
+./trackpad-symphony conduct --players 1
 ```
 
 If automatic joining cannot find the conductor, allow the app through the Mac firewall or use `join the-conductor-name.local`.

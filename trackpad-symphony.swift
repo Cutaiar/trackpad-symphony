@@ -594,6 +594,7 @@ final class ConductorServer {
                 self?.accept(connection)
             }
             listener.start(queue: queue)
+            queue.async { self.checkStart() }
         } catch {
             listenerError = error.localizedDescription
         }
